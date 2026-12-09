@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Camera reactions overlay</title>
+<style>
+  /* Transparent Meld layer, full canvas. Everything is drawn AROUND the camera
+     square; nothing ever covers the face. ?v=1 = phone canvas. */
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  #stage { position: relative; width: 1920px; height: 1080px; font-family: Impact, "Arial Narrow", sans-serif; }
+  #stage.v { width: 1080px; height: 1920px; }
+  .layer { position: absolute; pointer-events: none; }
+  #ring { box-sizing: border-box; border-radius: 22px; opacity: 0; border: 8px solid transparent; }
+  #banner { text-align: center; white-space: nowrap; opacity: 0; letter-spacing: 3px; line-height: 1;
+            -webkit-text-stroke: 8px #000; paint-order: stroke fill; text-shadow: 0 6px 14px rgba(0,0,0,.85); }
+  #stars { text-align: center; opacity: 0; white-space: nowrap; letter-spacing: 6px; }
+  #stars span { display: inline-block; color: rgba(255,255,255,.28); text-shadow: 0 3px 8px #000; }
+  #stars span.on { color: #fff; animation: pop .35s ease-out; }
+  .bit { position: absolute; opacity: 0; will-change: transform, opacity; font-family: "Apple Color Emoji", sans-serif; }
+  @keyframes pop { 0% { transform: scale(2.2); } 100% { transform: scale(1); } }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="ring" class="layer"></div>
+  <div id="stars" class="layer"><span>★</span><span>★</span><span>★</span><span>★</span><span>★</span></div>
+  <div id="banner" class="layer"></div>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const vertical = q.has('v');
+const stage = document.getElementById('stage');
+if (vertical) stage.classList.add('v');
+
+// Camera square in canvas pixels (from the Meld session). Override with ?x=&y=&s=
+const cam = vertical ? { x: 264, y: 159, s: 607 } : { x: 1569, y: 20, s: 351 };
+for (const k of ['x', 'y', 's']) if (q.has(k)) cam[k] = +q.get(k);
+const W = vertical ? 1080 : 1920;
+const u = cam.s / 351;                         // size unit relative to the 16:9 layout
+
+const ring = document.getElementById('ring');
+const stars = document.getElementById('stars');
+const banner = document.getElementById('banner');
+const place = (el, o) => Object.assign(el.style, o);
+const px = n => Math.round(n) + 'px';
+
+place(ring, { left: px(cam.x), top: px(cam.y), width: px(cam.s), height: px(cam.s) });
+// Text sits just under the camera, never wider than the canvas edge allows.
+const tw = Math.min(cam.s * 1.35, W);
+const tx = Math.min(cam.x + cam.s / 2 - tw / 2, W - tw - 8);
+place(stars, { left: px(tx), top: px(cam.y + cam.s + 6 * u), width: px(tw), fontSize: px(48 * u) });
+place(banner, { left: px(tx), top: px(cam.y + cam.s + 62 * u), width: px(tw), fontSize: px(52 * u) });
+
+let timers = [], anims = [];
+function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
+function anim(el, frames, opts) { const a = el.animate(frames, opts); anims.push(a); return a; }
+function clearAll() {
+  timers.forEach(clearTimeout); timers = [];
+  anims.forEach(a => a.cancel()); anims = [];
+  document.querySelectorAll('.bit').forEach(e => e.remove());
+  ring.style.cssText += ';opacity:0;box-shadow:none;border-color:transparent';
+  stars.style.opacity = 0; banner.style.opacity = 0; banner.textContent = '';
+  stars.querySelectorAll('span').forEach(s => s.className = '');
+}
+
+function glow(colors, ms, speed) {
+  ring.style.opacity = 1;
+  const frames = [...colors, colors[0]].map(c => ({ borderColor: c, boxShadow: `0 0 ${34 * u}px ${10 * u}px ${c}` }));
+  anim(ring, frames, { duration: speed, iterations: Math.ceil(ms / speed) });
+  anim(ring, [{ opacity: 1 }, { opacity: 1, offset: .85 }, { opacity: 0 }], { duration: ms, fill: 'forwards' });
+}
+function shake(ms) {
+  anim(ring, [{ transform: 'translate(0,0)' }, { transform: `translate(${-9 * u}px,${4 * u}px)` },
+              { transform: `translate(${8 * u}px,${-5 * u}px)` }, { transform: 'translate(0,0)' }],
+       { duration: 90, iterations: Math.round(ms / 90), composite: 'add' });
+}
+function say(text, color, ms, delay = 0) {
+  (delay ? fn => later(delay, fn) : fn => fn())(() => {
+    banner.textContent = ''; banner.style.color = color; banner.style.opacity = 1;
+    const word = document.createElement('span'); word.textContent = text; banner.appendChild(word);
+    let size = 52 * u; banner.style.fontSize = px(size);          // shrink long text to fit its box
+    while (word.offsetWidth > tw - 16 && size > 20) banner.style.fontSize = px(size -= 2);
+    anim(banner, [{ transform: 'scale(1.9)', opacity: 0 }, { transform: 'scale(1)', opacity: 1, offset: .08 },
+                  { transform: 'scale(1)', opacity: 1, offset: .85 }, { transform: 'scale(1)', opacity: 0 }],
+         { duration: ms, fill: 'forwards' });
+  });
+}
+// Emoji fly outward from the camera's edges (left and bottom, away from the face).
+function burst(chars, count, ms) {
+  for (let i = 0; i < count; i++) {
+    const e = document.createElement('div'); e.className = 'layer bit';
+    e.textContent = chars[i % chars.length];
+    const size = (34 + Math.random() * 30) * u;
+    const left = i % 2 === 0;
+    const x0 = left ? cam.x - size * .8 : cam.x + Math.random() * (cam.s - size);
+    const y0 = left ? cam.y + Math.random() * (cam.s - size) : cam.y + cam.s - size * .2;
+    const dx = left ? -(60 + Math.random() * 170) * u : (Math.random() - .5) * 120 * u;
+    const dy = left ? (Math.random() - .3) * 140 * u : (70 + Math.random() * 170) * u;
+    place(e, { left: px(x0), top: px(y0), fontSize: px(size) });
+    stage.appendChild(e);
+    anim(e, [{ transform: 'translate(0,0) scale(.3) rotate(0deg)', opacity: 0 },
+             { opacity: 1, offset: .15 },
+             { transform: `translate(${dx}px,${dy}px) scale(1.1) rotate(${(Math.random() - .5) * 60}deg)`, opacity: 0 }],
+         { duration: ms * (.6 + Math.random() * .4), delay: Math.random() * 600, easing: 'ease-out', fill: 'forwards' });
+  }
+}
+
+const FX = {
+  wanted() {
+    glow(['#ff2b2b', '#2b6bff'], 5000, 500); stars.style.opacity = 1;
+    stars.querySelectorAll('span').forEach((s, i) => later(250 + i * 330, () => s.className = 'on'));
+    say('WANTED', '#ffffff', 3000, 1900); later(5000, clearAll);
+  },
+  busted() { glow(['#2b6bff', '#9fc0ff'], 3500, 350); say('BUSTED 🚔', '#7fb0ff', 3500); burst(['🚓', '🚨'], 10, 2800); later(3700, clearAll); },
+  wasted() { glow(['#c4001a', '#5a000c'], 3500, 900); shake(500); say('WASTED 💀', '#ff4055', 3500); burst(['💀'], 8, 3000); later(3700, clearAll); },
+  passed() { glow(['#ffd600', '#fff3a0'], 4000, 600); say('MISSION PASSED', '#ffd600', 4000); burst(['🎉', '⭐', '✨', '🏆'], 22, 3200); later(4200, clearAll); },
+  money()  { glow(['#2fd36b', '#b9ffd0'], 3500, 600); say('+$25,000', '#5dff97', 3500); burst(['💵', '💰', '🤑'], 20, 3000); later(3700, clearAll); },
+  omg()    { glow(['#ff2bd6', '#ffb300'], 3000, 250); shake(900); say('OH NO!', '#ffffff', 2800); burst(['😱', '🔥', '😂', '🤯'], 18, 2600); later(3200, clearAll); },
+  hype()   { glow(['#ff7a00', '#ff2b6b', '#7a3bff'], 4000, 700); say('LET\'S GO! 🔥', '#ffb300', 4000); burst(['🔥', '❤️', '👏'], 24, 3200); later(4200, clearAll); },
+};
+function play(name) { if (!FX[name]) return; clearAll(); FX[name](); }
+
+// Triggers come from reactions.py. Only events newer than the page load are played.
+const SERVER = 'http://127.0.0.1:8778';
+let last = null;
+async function poll() {
+  try {
+    const s = await (await fetch(SERVER + '/state', { cache: 'no-store' })).json();
+    if (last !== null && s.n !== last) play(s.fx);
+    last = s.n;
+  } catch (e) { /* server not running: stay invisible */ }
+  setTimeout(poll, 250);
+}
+if (q.has('demo')) {                           // preview: reactions.html?demo=wanted[&still=1500]
+  const run = () => { play(q.get('demo')); if (q.has('loop')) setTimeout(run, 5500); };
+  run();
+  if (q.has('still')) {                        // freeze the effect at that millisecond
+    const t = +q.get('still'), real = [...timers]; real.forEach(clearTimeout); timers = [];
+    if (q.get('demo') === 'wanted') { stars.querySelectorAll('span').forEach(s => s.className = 'on'); say('WANTED', '#ffffff', 3000, 0); }
+    setTimeout(() => document.getAnimations().forEach(a => { a.pause(); a.currentTime = t; }), 60);
+  }
+} else poll();
+</script>
+<script src="https://elements.meldstudio.co/cdn/v2/firehose.js"></script>
+<script src="reactions-auto.js"></script>
+</body>
+</html>
